@@ -133,6 +133,8 @@ The job that runs untrusted code has no write token; the job with the write toke
 - **Structured output is built in:** `--json-schema '<schema>'` → step output `structured_output` (JSON string, empty if skipped).
   → ② uses this instead of writing `review.json`; `post-review.ts` still re-validates with Zod. Pass it via `env:`, never inline `${{ }}`.
 - **Bots are blocked by default** → ② must set `allowed_bots: "issue-autopilot-bankson[bot]"` or it ignores PRs our App opens.
+- **`restrict_untrusted_prs` (default true) denies commands that run checkout code when the PR author isn't confirmed to have write access — and our App's PRs count as unconfirmed.** Fine for ② (read-only). ③ needs `restrict_untrusted_prs: "false"` so the agent can run vitest; our own gates (author_association, same-repo, run cap) take over that job.
+- `setup-node@v7` caches automatically; set `package-manager-cache: false` when the lockfile lives outside the workspace.
 - Triggering actor needs write access (checked on issue/PR/comment events); `allow_fork_prs` defaults false. Good defaults — keep them.
 
 ### Still to verify
