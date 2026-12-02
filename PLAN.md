@@ -24,7 +24,7 @@ and who can act on the result (privilege-split jobs). The agent never holds a to
 | Language | TypeScript everywhere, Node 24 runs `.ts` directly | One toolchain, no build step |
 | Agent | `anthropics/claude-code-action` on my Claude subscription (`CLAUDE_CODE_OAUTH_TOKEN`) | $0; proven agent; my effort goes into controlling it |
 | Ticket system | GitHub Issues + `agent` label | No Jira needed |
-| Writes that must trigger workflows (PRs, pushes) | GitHub App `issue-autopilot-agent` | `GITHUB_TOKEN` events don't trigger workflows; App = scoped, 1-h tokens, own identity, no Workflows permission |
+| Writes that must trigger workflows (PRs, pushes) | GitHub App `issue-autopilot-bankson` | `GITHUB_TOKEN` events don't trigger workflows; App = scoped, 1-h tokens, own identity, no Workflows permission |
 | Reviews | Built-in `GITHUB_TOKEN` (`github-actions[bot]`) | Different identity from PR author → can REQUEST_CHANGES; least privilege |
 | Reviewer verdicts | `COMMENT` or `REQUEST_CHANGES`, **never APPROVE** | Approval/merge stays human |
 | Addressing | Manual `/agent address` command, not an auto loop | No AI↔AI ping-pong; human decides which feedback to act on |
@@ -59,7 +59,7 @@ README.md                         architecture diagram, trade-offs, security, ne
 |---|---|---|---|
 | `agent` | `contents: read`, `CLAUDE_CODE_OAUTH_TOKEN` | Yes (agent runs vitest) | Run Claude Code → `git diff` → upload `patch.diff` + `.agent/*` artifacts |
 | `verify` | `contents: read`, **no secrets** | Yes | Run `guard.ts` (from a trusted `main` checkout) → apply patch → `npm ci --ignore-scripts` → `npx vitest run` |
-| `publish` | App token (minted here only) | **Never** | Apply patch → commit as `issue-autopilot-agent[bot]` → push / open PR / reply |
+| `publish` | App token (minted here only) | **Never** | Apply patch → commit as `issue-autopilot-bankson[bot]` → push / open PR / reply |
 
 The job that runs untrusted code has no write token; the job with the write token runs no untrusted code.
 `.agent/` (summary, review.json, address.json) is excluded from the patch and shipped as a separate artifact.
@@ -117,9 +117,9 @@ The job that runs untrusted code has no write token; the job with the write toke
 1. `npm init`, add `vitest`, `typescript`, `zod`, `@octokit/rest` (+ `@octokit/graphql`), demo app + tests, `ci.yml`. Make the repo **public** on GitHub.
 2. GitHub App (Settings → Developer settings → GitHub Apps → New): webhook **off**; Repository permissions:
    Contents RW, Pull requests RW, Issues RW, **Workflows: none**. Install on this repo only. Generate private key.
-3. Repo secrets/vars: `vars.APP_ID`, `secrets.APP_PRIVATE_KEY`, `secrets.CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`).
+3. Repo secrets/vars: `vars.APP_ID`, `vars.APP_CLIENT_ID` (create-github-app-token@v3 wants `client-id`; `app-id` is deprecated), `secrets.APP_PRIVATE_KEY`, `secrets.CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`).
 4. Labels: `agent`, `needs-human`.
-5. Bot email: `gh api '/users/issue-autopilot-agent[bot]' --jq .id` → `<id>+issue-autopilot-agent[bot]@users.noreply.github.com`.
+5. Bot email: `363755901+issue-autopilot-bankson[bot]@users.noreply.github.com` (bot user id 363755901).
 
 ### `claude-code-action@v1` — verified from its docs (main branch, 2026-12-01)
 - Auth: `claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}` (Pro/Max, from `claude setup-token`).
@@ -132,11 +132,11 @@ The job that runs untrusted code has no write token; the job with the write toke
   Docs hint the action may also commit after the session → extract the patch with `git diff <base-sha>`, which works either way.
 - **Structured output is built in:** `--json-schema '<schema>'` → step output `structured_output` (JSON string, empty if skipped).
   → ② uses this instead of writing `review.json`; `post-review.ts` still re-validates with Zod. Pass it via `env:`, never inline `${{ }}`.
-- **Bots are blocked by default** → ② must set `allowed_bots: "issue-autopilot-agent[bot]"` or it ignores PRs our App opens.
+- **Bots are blocked by default** → ② must set `allowed_bots: "issue-autopilot-bankson[bot]"` or it ignores PRs our App opens.
 - Triggering actor needs write access (checked on issue/PR/comment events); `allow_fork_prs` defaults false. Good defaults — keep them.
 
 ### Still to verify
-- `actions/create-github-app-token`: current major version.
+- Action versions (checked 2026-12-01): checkout@v7, setup-node@v7, create-github-app-token@v3, upload-artifact@v7, download-artifact@v8. App tokens can be narrowed per job with `permission-contents: write` etc.
 - Anthropic's current terms/usage limits for using a subscription token in CI. **Iterate locally with `claude -p ... --allowedTools ...`** so CI runs are mostly dry runs and the demo.
 
 ## Time plan (~4 h)
@@ -144,7 +144,7 @@ The job that runs untrusted code has no write token; the job with the write toke
 | Time | Block | Done when |
 |---|---|---|
 | 0:00–0:30 | Setup (above) | CI green on main; a test workflow mints an App token |
-| 0:30–1:45 | ① Implementer + `guard.ts` + verify/publish jobs | Labeling issue #1 produces a green PR from `issue-autopilot-agent[bot]` |
+| 0:30–1:45 | ① Implementer + `guard.ts` + verify/publish jobs | Labeling issue #1 produces a green PR from `issue-autopilot-bankson[bot]` |
 | 1:45–2:30 | ② Reviewer + `post-review.ts` | That PR gets a sensible review with inline comments |
 | 2:30–3:15 | ③ `/agent address` | A human review comment gets fixed, replied to, and resolved |
 | 3:15–4:00 | README + 2 full dry runs + record backup video | Could present right now |
@@ -156,7 +156,7 @@ The job that runs untrusted code has no write token; the job with the write toke
 
 1. Show issue #1: "Discount codes can be stacked — applying SAVE10 twice gives 20% off." Add label `agent`.
 2. While it runs, show the architecture diagram + three-job split.
-3. PR appears from `issue-autopilot-agent[bot]`: show the new failing-then-passing test, the fix, `Fixes #1`. CI green.
+3. PR appears from `issue-autopilot-bankson[bot]`: show the new failing-then-passing test, the fix, `Fixes #1`. CI green.
 4. Review from `github-actions[bot]` appears with inline comments.
 5. Leave my own review comment ("extract the valid codes into a constant"), comment `/agent address`.
 6. Bot pushes, replies "Fixed in abc123", resolves the thread. I merge. ✋
