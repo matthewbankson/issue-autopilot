@@ -1,0 +1,271 @@
+name: Agent · address
+
+# Comment `/agent address` on a PR → Claude Code applies the unresolved review feedback →
+# one commit on the PR branch, a reply on each thread, fixed threads resolved.
+# Same split as the implementer: the job that runs PR code never holds a write token.
+on:
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: address-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  MAX_RUNS_PER_PR: 3
+
+jobs:
+  gate:
+    # Anyone can comment on a public repo; only people with write access can start a run.
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/agent address') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+      head_ref: ${{ steps.check.outputs.head_ref }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - name: Acknowledge the command
+        run: gh api "repos/$GH_REPO/issues/comments/${{ github.event.comment.id }}/reactions" -f content=eyes --silent
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Check the PR and fetch unresolved threads
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          refuse() {
+            gh pr comment "$PR_NUMBER" --body "🤖 Not running /agent address: $1"
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          pr=$(gh pr view "$PR_NUMBER" --json state,isCrossRepository,headRefName,headRefOid)
+          [ "$(jq -r .state <<<"$pr")" = OPEN ] || refuse "the PR isn't open."
+          # This job runs the PR's code with a secret present, so fork PRs are refused.
+          [ "$(jq -r .isCrossRepository <<<"$pr")" = false ] || refuse "PRs from forks aren't supported."
+          runs=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/commits" --paginate --jq '.[].commit.message' | grep -c "Agent-Run: address" || true)
+          [ "$runs" -lt "$MAX_RUNS_PER_PR" ] || refuse "this PR already has $runs agent commits (limit $MAX_RUNS_PER_PR). Over to a person."
+          node scripts/threads.ts > "$RUNNER_TEMP/threads.json"
+          [ "$(jq length "$RUNNER_TEMP/threads.json")" -gt 0 ] || refuse "there are no unresolved review threads."
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(jq -r .headRefOid <<<"$pr")" >> "$GITHUB_OUTPUT"
+          echo "head_ref=$(jq -r .headRefName <<<"$pr")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.check.outputs.proceed == 'true'
+        with:
+          name: threads
+          path: ${{ runner.temp }}/threads.json
+
+  agent:
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      has_patch: ${{ steps.collect.outputs.has_patch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.head_sha }}
+          persist-credentials: false
+      # Prompts and schemas come from main, outside the workspace.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted
+          persist-credentials: false
+      - run: mv .trusted "$RUNNER_TEMP/trusted"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install dependencies
+        run: |
+          npm ci --ignore-scripts
+          (cd "$RUNNER_TEMP/trusted" && npm ci --ignore-scripts)
+      - uses: actions/download-artifact@v8
+        with:
+          name: threads
+          path: ${{ runner.temp }}
+      - id: prompt
+        working-directory: ${{ runner.temp }}/trusted
+        env:
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          node scripts/address-schema.ts > "$RUNNER_TEMP/address.schema.json"
+          THREADS="$(cat "$RUNNER_TEMP/threads.json")" INSTRUCTIONS="${COMMENT_BODY#/agent address}" \
+            node scripts/render-prompt.ts prompts/address.md "$RUNNER_TEMP/address.schema.json"
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # The action blocks test runs on PRs whose author it can't confirm (our App's PRs).
+          # The gate job already limits who can start this and refuses fork PRs.
+          restrict_untrusted_prs: "false"
+          prompt: ${{ steps.prompt.outputs.prompt }}
+          claude_args: |
+            --max-turns 30
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob,Edit,Write,Bash(npx vitest:*),Bash(npx tsc:*)"
+            --disallowedTools "Bash(git push:*),Bash(git commit:*),Bash(git add:*)"
+            --json-schema '${{ steps.prompt.outputs.schema }}'
+      - name: Collect patch and result
+        id: collect
+        env:
+          RESULT: ${{ steps.claude.outputs.structured_output }}
+          BASE: ${{ needs.gate.outputs.head_sha }}
+          OUT: ${{ runner.temp }}/out
+        run: |
+          mkdir -p "$OUT"
+          printf '%s' "$RESULT" > "$OUT/result.json"
+          git add -A
+          git diff --cached --binary "$BASE" > "$OUT/patch.diff"
+          git diff --cached --stat "$BASE"
+          if [ -s "$OUT/patch.diff" ]; then echo "has_patch=true" >> "$GITHUB_OUTPUT"; else echo "has_patch=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: agent-output
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+      - name: Check the agent's result
+        run: |
+          if [ ! -s "$RUNNER_TEMP/out/result.json" ]; then echo "::error::Agent returned no structured result"; exit 1; fi
+
+  verify:
+    needs: [gate, agent]
+    if: needs.agent.outputs.has_patch == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.head_sha }}
+          persist-credentials: false
+      # The guard runs from main, so a PR can't weaken the checks on its own patches.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted
+          persist-credentials: false
+      - run: mv .trusted "$RUNNER_TEMP/trusted"
+      - uses: actions/download-artifact@v8
+        with:
+          name: agent-output
+          path: ${{ runner.temp }}/out
+      - name: Guard
+        run: node "$RUNNER_TEMP/trusted/scripts/guard.ts" "$RUNNER_TEMP/out/patch.diff"
+      - run: git apply --index "$RUNNER_TEMP/out/patch.diff"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+
+  publish:
+    needs: [gate, agent, verify]
+    if: always() && needs.agent.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.head_ref }}
+          token: ${{ steps.app-token.outputs.token }}
+      # Replies are posted by trusted scripts from main; this job never runs the PR's code.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted
+          persist-credentials: false
+      - run: mv .trusted "$RUNNER_TEMP/trusted"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: ${{ runner.temp }}/trusted
+      - uses: actions/download-artifact@v8
+        with:
+          name: agent-output
+          path: ${{ runner.temp }}/out
+      - uses: actions/download-artifact@v8
+        with:
+          name: threads
+          path: ${{ runner.temp }}
+      - name: Commit and push
+        id: push
+        if: needs.agent.outputs.has_patch == 'true'
+        env:
+          EXPECTED_SHA: ${{ needs.gate.outputs.head_sha }}
+          HEAD_REF: ${{ needs.gate.outputs.head_ref }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]; then
+            echo "::error::The PR changed while the agent was working. Run /agent address again."; exit 1
+          fi
+          git config user.name "issue-autopilot-bankson[bot]"
+          git config user.email "363755901+issue-autopilot-bankson[bot]@users.noreply.github.com"
+          git apply --index "$RUNNER_TEMP/out/patch.diff"
+          git commit -m "Address review feedback" -m "Agent-Run: address"
+          git push origin "HEAD:$HEAD_REF"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Reply on threads
+        working-directory: ${{ runner.temp }}/trusted
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          THREADS_FILE: ${{ runner.temp }}/threads.json
+          RESULT_FILE: ${{ runner.temp }}/out/result.json
+          COMMIT_SHA: ${{ steps.push.outputs.sha }}
+        run: node scripts/reply-threads.ts
+
+  report-failure:
+    needs: [gate, agent, verify, publish]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment on the PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AGENT: ${{ needs.agent.result }}
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          if [ "$AGENT" = failure ]; then stage="the agent didn't produce a usable result. Nothing was pushed"
+          elif [ "$VERIFY" = failure ]; then stage="the changes failed the guard, typecheck, or tests. Nothing was pushed"
+          else stage="pushing or replying failed. Check the run before retrying"; fi
+          gh pr comment "$PR_NUMBER" --body "🤖 /agent address stopped: $stage. Details: $RUN_URL"
