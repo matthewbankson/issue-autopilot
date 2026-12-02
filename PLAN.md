@@ -3,6 +3,9 @@
 Interview take-home: automate part of my daily workflow with AI. A trigger starts it; it finishes without me.
 Budget: ~4 hours of building with Claude Code, interview in 3 days, **$0 spend**.
 
+**Status (2026-12-02):** ①, ②, ③ built and verified end to end on PR #2; README, `demo/reset.sh` done.
+Remaining: two full dry runs of the demo script, then record the backup video.
+
 ## The pipeline
 
 ```
@@ -156,12 +159,13 @@ The job that runs untrusted code has no write token; the job with the write toke
 
 ## Demo script (~5 min)
 
-1. Show issue #1: "Discount codes can be stacked — applying SAVE10 twice gives 20% off." Add label `agent`.
-2. While it runs, show the architecture diagram + three-job split.
-3. PR appears from `issue-autopilot-bankson[bot]`: show the new failing-then-passing test, the fix, `Fixes #1`. CI green.
-4. Review from `github-actions[bot]` appears with inline comments.
-5. Leave my own review comment ("extract the valid codes into a constant"), comment `/agent address`.
-6. Bot pushes, replies "Fixed in abc123", resolves the thread. I merge. ✋
+0. Before: `demo/reset.sh` → fresh unlabeled issue. In dry runs, stop before merging (a merged fix removes the bug from main).
+1. Show the new issue ("Discount codes can be stacked by applying the same code twice"). Add label `agent`.
+2. While it runs (~75 s), show the architecture: the trust grid and the three-job split.
+3. PR appears from `issue-autopilot-bankson[bot]`: show the failing-then-passing test, the fix, `Fixes #N`. CI green.
+4. Review from `github-actions[bot]` appears (~45 s). It has reliably flagged the duplicated `trim().toUpperCase()`.
+5. Optionally add my own review comment to show it handles human feedback too. Comment `/agent address`; point out the 👀 reaction.
+6. (~80 s) Bot pushes, replies "Fixed in abc1234", resolves the thread(s), posts a summary; CI and a fresh review run. I merge. ✋
 - **Backup:** pre-recorded 90 s video of a full successful run.
 
 ## README outline
