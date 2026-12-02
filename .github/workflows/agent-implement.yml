@@ -1,29 +1,55 @@
 name: Agent · implement
 
-# Label an issue `agent` → Claude Code writes a failing test and a fix → a PR opens.
+# Label a Jira story (or a GitHub issue) `agent` → Claude Code writes a failing test and a fix → a PR opens.
+# Jira Automation starts this with workflow_dispatch; a GitHub issue label is the fallback trigger.
 # Three jobs so that the job running untrusted code never holds a token that can write:
 #   agent   (read-only, runs Claude + tests)  → patch artifact
 #   verify  (read-only, no secrets)           → guard + apply + typecheck + tests
-#   publish (App token, runs no repo code)    → commit, push, open PR
+#   publish (App token, runs no repo code)    → commit, push, open PR, update the ticket
 on:
+  workflow_dispatch:
+    inputs:
+      key:
+        description: Jira issue key, e.g. KAN-12
+        required: true
+      summary:
+        description: Jira summary
+        required: true
+      description:
+        description: Jira description
+        required: false
   issues:
     types: [labeled]
 
+# Both triggers become one ticket.
+env:
+  TICKET_SOURCE: ${{ github.event_name == 'workflow_dispatch' && 'jira' || 'github' }}
+  TICKET_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.key || github.event.issue.number }}
+  TICKET_TITLE: ${{ github.event_name == 'workflow_dispatch' && inputs.summary || github.event.issue.title }}
+  TICKET_BODY: ${{ github.event_name == 'workflow_dispatch' && inputs.description || github.event.issue.body }}
+  BRANCH: agent/${{ github.event_name == 'workflow_dispatch' && inputs.key || format('issue-{0}', github.event.issue.number) }}
+  JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+
 concurrency:
-  group: implement-${{ github.event.issue.number }}
+  group: implement-${{ inputs.key || github.event.issue.number }}
   cancel-in-progress: true
 
 permissions: {}
 
 jobs:
   agent:
-    if: github.event.label.name == 'agent'
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'agent'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       base_sha: ${{ steps.base.outputs.sha }}
     steps:
+      - name: Validate the ticket key
+        run: |
+          if [ "$TICKET_SOURCE" = jira ] && ! [[ "$TICKET_KEY" =~ ^[A-Z][A-Z0-9]+-[0-9]+$ ]]; then
+            echo "::error::Invalid Jira key"; exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -35,10 +61,6 @@ jobs:
       - id: base
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: prompt
-        env:
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-          ISSUE_BODY: ${{ github.event.issue.body }}
         run: node scripts/render-prompt.ts prompts/implement.md prompts/implement.schema.json
       - uses: anthropics/claude-code-action@v1
         id: claude
@@ -76,7 +98,7 @@ jobs:
         run: |
           if [ ! -s "$OUT/result.json" ]; then echo "::error::Agent returned no structured result"; exit 1; fi
           if [ "$(jq -r .status "$OUT/result.json")" != "fixed" ]; then
-            echo "::error::Agent could not fix the issue: $(jq -r .notes "$OUT/result.json")"; exit 1
+            echo "::error::Agent could not fix the ticket: $(jq -r .notes "$OUT/result.json")"; exit 1
           fi
           if [ ! -s "$OUT/patch.diff" ]; then echo "::error::Agent reported a fix but changed nothing"; exit 1; fi
 
@@ -110,10 +132,6 @@ jobs:
     needs: [agent, verify]
     runs-on: ubuntu-latest
     permissions: {}
-    env:
-      BRANCH: agent/issue-${{ github.event.issue.number }}
-      ISSUE_NUMBER: ${{ github.event.issue.number }}
-      ISSUE_TITLE: ${{ github.event.issue.title }}
     steps:
       - uses: actions/create-github-app-token@v3
         id: app-token
@@ -122,57 +140,83 @@ jobs:
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+      # Base commit = main, so scripts/jira.ts is trusted. Nothing from the patch is executed.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.agent.outputs.base_sha }}
           token: ${{ steps.app-token.outputs.token }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:
           name: agent-output
           path: ${{ runner.temp }}/out
-      - name: Commit and push
-        env:
-          OUT: ${{ runner.temp }}/out
-        run: |
-          git config user.name "issue-autopilot-bankson[bot]"
-          git config user.email "363755901+issue-autopilot-bankson[bot]@users.noreply.github.com"
-          git switch -c "$BRANCH"
-          git apply --index "$OUT/patch.diff"
-          git commit -m "fix: $ISSUE_TITLE" -m "Fixes #$ISSUE_NUMBER" -m "Agent-Run: implement"
-          git push --force origin "$BRANCH"
-      - name: Open pull request
+      - name: Commit, push, and open the pull request
+        id: pr
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           OUT: ${{ runner.temp }}/out
         run: |
-          jq -r --arg n "$ISSUE_NUMBER" '
-            "Fixes #\($n)\n\n## Root cause\n\(.root_cause)\n\n## Test added\n\(.test_added)\n\n## Fix\n\(.fix)"
+          if [ "$TICKET_SOURCE" = jira ]; then
+            title="$TICKET_KEY: $TICKET_TITLE"
+            ref="Jira: [$TICKET_KEY]($JIRA_BASE_URL/browse/$TICKET_KEY)"
+          else
+            title="fix: $TICKET_TITLE"
+            ref="Fixes #$TICKET_KEY"
+          fi
+          git config user.name "issue-autopilot-bankson[bot]"
+          git config user.email "363755901+issue-autopilot-bankson[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git apply --index "$OUT/patch.diff"
+          git commit -m "$title" -m "$ref" -m "Agent-Run: implement"
+          git push --force origin "$BRANCH"
+          jq -r --arg ref "$ref" '
+            "\($ref)\n\n## Root cause\n\(.root_cause)\n\n## Test added\n\(.test_added)\n\n## Fix\n\(.fix)"
             + (if .notes != "" then "\n\n## Notes\n\(.notes)" else "" end)
             + "\n\n---\n🤖 Opened by issue-autopilot. A human reviews and merges."
           ' "$OUT/result.json" > "$RUNNER_TEMP/body.md"
           if gh pr view "$BRANCH" --json state --jq .state 2>/dev/null | grep -q OPEN; then
-            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+            gh pr edit "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
           else
-            gh pr create --head "$BRANCH" --base main --title "fix: $ISSUE_TITLE" --body-file "$RUNNER_TEMP/body.md"
+            gh pr create --head "$BRANCH" --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"
           fi
+          echo "url=$(gh pr view "$BRANCH" --json url --jq .url)" >> "$GITHUB_OUTPUT"
+      - name: Update the Jira story
+        if: env.TICKET_SOURCE == 'jira'
+        env:
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: node scripts/jira.ts opened "$TICKET_KEY" "$PR_URL"
 
   report-failure:
     needs: [agent, verify, publish]
     if: failure()
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: agent-output
           path: ${{ runner.temp }}/out
-      - name: Comment and hand off to a human
+      - name: Report where it stopped and hand off to a person
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AGENT: ${{ needs.agent.result }}
           VERIFY: ${{ needs.verify.result }}
@@ -181,6 +225,14 @@ jobs:
           elif [ "$VERIFY" = failure ]; then stage="the patch failed the guard, typecheck, or tests"
           else stage="publishing the pull request failed"; fi
           notes=$(jq -r '.notes // empty' "$RUNNER_TEMP/out/result.json" 2>/dev/null || true)
+
+          if [ "$TICKET_SOURCE" = jira ]; then
+            message="$stage"
+            if [ -n "$notes" ]; then message="$stage. Agent notes: $notes"; fi
+            node scripts/jira.ts failed "$TICKET_KEY" "$message" "$RUN_URL"
+            exit 0
+          fi
+
           {
             echo "🤖 issue-autopilot stopped: $stage."
             if [ -n "$notes" ]; then echo; printf '%s\n' "$notes" | sed 's/^/> /'; fi
@@ -189,5 +241,5 @@ jobs:
             echo
             echo "Re-add the \`agent\` label to try again."
           } > "$RUNNER_TEMP/comment.md"
-          gh issue comment "$ISSUE_NUMBER" --body-file "$RUNNER_TEMP/comment.md"
-          gh issue edit "$ISSUE_NUMBER" --add-label needs-human --remove-label agent
+          gh issue comment "$TICKET_KEY" --body-file "$RUNNER_TEMP/comment.md"
+          gh issue edit "$TICKET_KEY" --add-label needs-human --remove-label agent
