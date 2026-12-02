@@ -1,0 +1,78 @@
+name: Agent · review
+
+# Every PR gets an independent review from a read-only Claude. Claude returns structured JSON;
+# post-review.ts (from main, not from the PR) validates it and posts one review.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  review:
+    # Fork PRs get no secrets, and drafts aren't ready for review.
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # The PR's code is read, never executed.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Scripts and prompts come from main and live outside the workspace, so a PR can't change
+      # the code that reviews it, and Claude doesn't mistake them for part of the PR.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted
+          persist-credentials: false
+      - name: Move trusted scripts out of the workspace
+        run: mv .trusted "$RUNNER_TEMP/trusted"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ runner.temp }}/trusted/package-lock.json
+      - name: Install trusted dependencies
+        working-directory: ${{ runner.temp }}/trusted
+        run: npm ci --ignore-scripts
+      - id: prompt
+        working-directory: ${{ runner.temp }}/trusted
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          node scripts/review-schema.ts > "$RUNNER_TEMP/review.schema.json"
+          node scripts/render-prompt.ts prompts/review.md "$RUNNER_TEMP/review.schema.json"
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # The action ignores bots by default; our App opens the implementer's PRs.
+          allowed_bots: issue-autopilot-bankson[bot]
+          prompt: ${{ steps.prompt.outputs.prompt }}
+          claude_args: |
+            --max-turns 20
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+            --disallowedTools "Edit,Write,Bash(git push:*),Bash(git commit:*),Bash(git add:*)"
+            --json-schema '${{ steps.prompt.outputs.schema }}'
+      - name: Validate and post the review
+        working-directory: ${{ runner.temp }}/trusted
+        env:
+          RESULT: ${{ steps.claude.outputs.structured_output }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/post-review.ts
