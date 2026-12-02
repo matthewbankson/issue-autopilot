@@ -114,7 +114,6 @@ jobs:
       BRANCH: agent/issue-${{ github.event.issue.number }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       ISSUE_TITLE: ${{ github.event.issue.title }}
-      OUT: ${{ runner.temp }}/out
     steps:
       - uses: actions/create-github-app-token@v3
         id: app-token
@@ -132,6 +131,8 @@ jobs:
           name: agent-output
           path: ${{ runner.temp }}/out
       - name: Commit and push
+        env:
+          OUT: ${{ runner.temp }}/out
         run: |
           git config user.name "issue-autopilot-bankson[bot]"
           git config user.email "363755901+issue-autopilot-bankson[bot]@users.noreply.github.com"
@@ -142,6 +143,7 @@ jobs:
       - name: Open pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          OUT: ${{ runner.temp }}/out
         run: |
           jq -r --arg n "$ISSUE_NUMBER" '
             "Fixes #\($n)\n\n## Root cause\n\(.root_cause)\n\n## Test added\n\(.test_added)\n\n## Fix\n\(.fix)"
