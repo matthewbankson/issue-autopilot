@@ -121,8 +121,21 @@ The job that runs untrusted code has no write token; the job with the write toke
 4. Labels: `agent`, `needs-human`.
 5. Bot email: `gh api '/users/issue-autopilot-agent[bot]' --jq .id` → `<id>+issue-autopilot-agent[bot]@users.noreply.github.com`.
 
-### Verify before building (I'm going from memory on these)
-- `claude-code-action` v1 README: OAuth-token input name, `prompt`, `claude_args`, passing a read-only `github_token`, whether it needs `id-token: write`, how to run with no PR/issue comment tracking.
+### `claude-code-action@v1` — verified from its docs (main branch, 2026-12-01)
+- Auth: `claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}` (Pro/Max, from `claude setup-token`).
+- Inputs: `prompt`, `claude_args` (tools/turns/model go here; old `allowed_tools`/`max_turns` inputs are deprecated), `github_token`.
+- With `prompt` it runs in **automation mode**: no tracking comments (`track_progress` defaults to false).
+- **Pass our own `github_token`** so it skips its default GitHub-App/OIDC path (which needs `id-token: write`).
+  Whether it tolerates a *read-only* token is undocumented → test in block 1.
+- **It commits/pushes by default.** Deny in `claude_args` (settings-file denies don't cover its wrapper scripts):
+  `--disallowedTools "Bash(git push:*),Bash(git commit:*),Bash(git add:*)"` + `--permission-mode default`.
+  Docs hint the action may also commit after the session → extract the patch with `git diff <base-sha>`, which works either way.
+- **Structured output is built in:** `--json-schema '<schema>'` → step output `structured_output` (JSON string, empty if skipped).
+  → ② uses this instead of writing `review.json`; `post-review.ts` still re-validates with Zod. Pass it via `env:`, never inline `${{ }}`.
+- **Bots are blocked by default** → ② must set `allowed_bots: "issue-autopilot-agent[bot]"` or it ignores PRs our App opens.
+- Triggering actor needs write access (checked on issue/PR/comment events); `allow_fork_prs` defaults false. Good defaults — keep them.
+
+### Still to verify
 - `actions/create-github-app-token`: current major version.
 - Anthropic's current terms/usage limits for using a subscription token in CI. **Iterate locally with `claude -p ... --allowedTools ...`** so CI runs are mostly dry runs and the demo.
 
