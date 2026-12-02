@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "status": { "type": "string", "enum": ["fixed", "cannot_fix"] },
+    "root_cause": { "type": "string" },
+    "test_added": { "type": "string" },
+    "fix": { "type": "string" },
+    "notes": { "type": "string" }
+  },
+  "required": ["status", "root_cause", "test_added", "fix", "notes"],
+  "additionalProperties": false
+}
