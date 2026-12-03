@@ -75,7 +75,7 @@ async function failed(key: string, message: string, runUrl: string): Promise<voi
   await jira(
     "POST",
     `/issue/${key}/comment`,
-    adfComment([`${BOT_MARKER} issue-autopilot stopped: ${message}. `, { text: "Run details", href: runUrl }, ". Re-add the agent label to try again."]),
+    adfComment([`${BOT_MARKER} issue-autopilot stopped: ${message.replace(/[.\s]+$/, "")}. `, { text: "Run details", href: runUrl }, ". Re-add the agent label to try again."]),
   );
   await jira("PUT", `/issue/${key}`, { update: { labels: [{ remove: "agent" }, { add: "needs-human" }] } });
 }
