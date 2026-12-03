@@ -3,3 +3,4 @@ node_modules/
 patch.diff
 *.pem
 .DS_Store
+.env

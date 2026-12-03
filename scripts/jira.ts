@@ -1,12 +1,15 @@
 // Reports back to the Jira story that started a run. Used only by the publish and failure jobs,
-// which never run the agent's code.
+// which never run the agent's code, and by demo/reset.sh.
 //
 // Env: JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
 // Usage:
 //   node scripts/jira.ts opened KAN-12 <pr-url>        comment with the PR, move to In Review, remove `agent`
 //   node scripts/jira.ts failed KAN-12 <message> <run-url>   comment why, swap `agent` for `needs-human`
+//   node scripts/jira.ts reset KAN-12                  back to To Do, pipeline labels and 🤖 comments removed
 
 const REVIEW_STATUS = "In Review";
+const START_STATUS = "To Do";
+const BOT_MARKER = "🤖";
 export const KEY_PATTERN = /^[A-Z][A-Z0-9]+-\d+$/;
 
 type AdfText = { type: "text"; text: string; marks?: { type: "link"; attrs: { href: string } }[] };
@@ -17,6 +20,17 @@ export function adfComment(parts: (string | { text: string; href: string })[]) {
     typeof p === "string" ? { type: "text", text: p } : { type: "text", text: p.text, marks: [{ type: "link", attrs: { href: p.href } }] },
   );
   return { body: { type: "doc", version: 1, content: [{ type: "paragraph", content }] } };
+}
+
+type AdfNode = { text?: string; content?: AdfNode[] };
+
+export function adfText(node: AdfNode): string {
+  return (node.text ?? "") + (node.content ?? []).map(adfText).join("");
+}
+
+// Every comment the pipeline writes starts with the robot emoji.
+export function isBotComment(body: AdfNode): boolean {
+  return adfText(body).trimStart().startsWith(BOT_MARKER);
 }
 
 function requireEnv(name: string): string {
@@ -52,7 +66,7 @@ async function moveTo(key: string, status: string): Promise<void> {
 }
 
 async function opened(key: string, prUrl: string): Promise<void> {
-  await jira("POST", `/issue/${key}/comment`, adfComment(["🤖 Opened a pull request: ", { text: prUrl, href: prUrl }]));
+  await jira("POST", `/issue/${key}/comment`, adfComment([`${BOT_MARKER} Opened a pull request: `, { text: prUrl, href: prUrl }]));
   await jira("PUT", `/issue/${key}`, { update: { labels: [{ remove: "agent" }] } });
   await moveTo(key, REVIEW_STATUS);
 }
@@ -61,9 +75,20 @@ async function failed(key: string, message: string, runUrl: string): Promise<voi
   await jira(
     "POST",
     `/issue/${key}/comment`,
-    adfComment([`🤖 issue-autopilot stopped: ${message}. `, { text: "Run details", href: runUrl }, ". Re-add the agent label to try again."]),
+    adfComment([`${BOT_MARKER} issue-autopilot stopped: ${message}. `, { text: "Run details", href: runUrl }, ". Re-add the agent label to try again."]),
   );
   await jira("PUT", `/issue/${key}`, { update: { labels: [{ remove: "agent" }, { add: "needs-human" }] } });
+}
+
+async function reset(key: string): Promise<void> {
+  const { comments } = (await jira("GET", `/issue/${key}/comment?maxResults=100`)) as {
+    comments: { id: string; body: AdfNode }[];
+  };
+  for (const comment of comments.filter((c) => isBotComment(c.body))) {
+    await jira("DELETE", `/issue/${key}/comment/${comment.id}`);
+  }
+  await jira("PUT", `/issue/${key}`, { update: { labels: [{ remove: "agent" }, { remove: "needs-human" }] } });
+  await moveTo(key, START_STATUS);
 }
 
 if (import.meta.main) {
@@ -74,8 +99,9 @@ if (import.meta.main) {
   }
   if (command === "opened" && rest[0]) await opened(key, rest[0]);
   else if (command === "failed" && rest[0] && rest[1]) await failed(key, rest[0], rest[1]);
+  else if (command === "reset") await reset(key);
   else {
-    console.error("usage: node scripts/jira.ts opened <key> <pr-url> | failed <key> <message> <run-url>");
+    console.error("usage: node scripts/jira.ts opened <key> <pr-url> | failed <key> <message> <run-url> | reset <key>");
     process.exit(2);
   }
 }

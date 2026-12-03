@@ -1,14 +1,34 @@
 #!/usr/bin/env bash
-# Resets the repo for a demo run: closes agent PRs, deletes agent/* branches, closes old demo
-# issues, and opens a fresh copy of the demo issue (unlabeled; add `agent` live).
+# Resets everything for a demo run:
+#   - closes agent PRs and deletes agent/* branches
+#   - closes old GitHub demo issues
+#   - resets the Jira demo story: back to To Do, pipeline labels and 🤖 comments removed
+# Then add the `agent` label to the story in Jira to start the demo.
 #
-# Usage: demo/reset.sh [--dry-run]
+# Jira credentials come from the environment or a git-ignored .env file:
+#   JIRA_EMAIL=...  JIRA_API_TOKEN=...  (JIRA_BASE_URL defaults to the demo site)
+#
+# Usage: demo/reset.sh [--dry-run] [--story KAN-4] [--github-issue]
+#   --github-issue  also open a fresh GitHub issue, for the fallback trigger
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 dry_run=false
-[ "${1:-}" = "--dry-run" ] && dry_run=true
+story=KAN-4
+github_issue=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry_run=true ;;
+    --story) story="$2"; shift ;;
+    --github-issue) github_issue=true ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 run() { if $dry_run; then echo "would run: $*"; else "$@"; fi; }
+
+if [ -f .env ]; then set -a; . ./.env; set +a; fi
+export JIRA_BASE_URL="${JIRA_BASE_URL:-https://matthewbankson.atlassian.net}"
 
 title=$(sed -n '1s/^Title: //p' demo/issue-1.md)
 
@@ -30,11 +50,19 @@ for issue in $(gh issue list --state open --search "in:title \"$title\"" --json 
   run gh issue close "$issue" --comment "Closed by demo/reset.sh." --reason "not planned"
 done
 
-body=$(tail -n +3 demo/issue-1.md)
-if $dry_run; then
-  echo "would open a new issue: $title"
-else
-  url=$(gh issue create --title "$title" --body "$body")
-  echo "Ready: $url"
+if [ -n "${JIRA_EMAIL:-}" ] && [ -n "${JIRA_API_TOKEN:-}" ]; then
+  run node scripts/jira.ts reset "$story"
+  echo "Ready: $JIRA_BASE_URL/browse/$story"
   echo "Add the 'agent' label to start the demo."
+else
+  echo "Skipped Jira: set JIRA_EMAIL and JIRA_API_TOKEN (or put them in .env) to reset $story." >&2
+fi
+
+if $github_issue; then
+  if $dry_run; then
+    echo "would open a new GitHub issue: $title"
+  else
+    url=$(gh issue create --title "$title" --body "$(tail -n +3 demo/issue-1.md)")
+    echo "Fallback ready: $url (add the 'agent' label to start)"
+  fi
 fi

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adfComment, KEY_PATTERN } from "../scripts/jira.ts";
+import { adfComment, isBotComment, KEY_PATTERN } from "../scripts/jira.ts";
 
 describe("adfComment", () => {
   it("builds one ADF paragraph with plain and linked text", () => {
@@ -27,5 +27,12 @@ describe("KEY_PATTERN", () => {
     expect(KEY_PATTERN.test("KAN-12; rm -rf /")).toBe(false);
     expect(KEY_PATTERN.test("../KAN-12")).toBe(false);
     expect(KEY_PATTERN.test("kan-12")).toBe(false);
+  });
+});
+
+describe("isBotComment", () => {
+  it("recognizes the pipeline's own comments by their leading robot", () => {
+    expect(isBotComment(adfComment(["🤖 Opened a pull request: ", { text: "url", href: "url" }]).body)).toBe(true);
+    expect(isBotComment(adfComment(["Looks good, merging after lunch 🤖"]).body)).toBe(false);
   });
 });
