@@ -1,4 +1,4 @@
-import { lookupDiscount } from "./discounts.ts";
+import { lookupDiscount, normalizeCode } from "./discounts.ts";
 
 export type CartItem = {
   sku: string;
@@ -9,8 +9,11 @@ export type CartItem = {
 
 export class Cart {
   items: CartItem[] = [];
-  discounts: number[] = [];
-  private appliedCodes = new Set<string>();
+  private appliedDiscounts = new Map<string, number>();
+
+  get discounts(): readonly number[] {
+    return [...this.appliedDiscounts.values()];
+  }
 
   addItem(item: CartItem): void {
     if (item.quantity <= 0) {
@@ -33,12 +36,7 @@ export class Cart {
     if (percentOff === undefined) {
       throw new Error(`invalid discount code: ${code}`);
     }
-    const normalized = code.trim().toUpperCase();
-    if (this.appliedCodes.has(normalized)) {
-      return;
-    }
-    this.appliedCodes.add(normalized);
-    this.discounts.push(percentOff);
+    this.appliedDiscounts.set(normalizeCode(code), percentOff);
   }
 
   subtotal(): number {
