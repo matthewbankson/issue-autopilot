@@ -84,10 +84,11 @@ Not tested live: `REQUEST_CHANGES` from `GITHUB_TOKEN`, a non-collaborator `/age
 
 ## Trying it end to end (~5 min)
 
-0. `demo/reset.sh` → KAN-4 and KAN-5 back in To Do, no labels, no 🤖 comments. Don't merge the resulting PR if you want to run it again: a merged fix removes the bug from main.
+0. `demo/reset.sh` → KAN-4, KAN-5, and KAN-6 back in To Do, no labels, no 🤖 comments. Don't merge the resulting PR if you want to run it again: a merged fix removes the bug from main.
 1. In Jira, add the `agent` label to KAN-4 ("Discount codes can be stacked by applying the same code twice").
 2. ~70 s later: KAN-4 is In Review with a 🤖 comment linking the PR from `issue-autopilot-bankson[bot]`, with a failing-then-passing test, the fix, and the Jira link. CI green.
 3. ~45 s later: a review from `github-actions[bot]`. It has reliably flagged the duplicated `trim().toUpperCase()`.
 4. Optionally add your own review comment; it handles human feedback the same way. Comment `/agent address` and the 👀 reaction appears.
 5. ~80 s later: the bot pushes, replies "Fixed in abc1234", resolves the thread(s), and posts a summary. CI runs again (the reviewer runs once per PR, not on every push). A person merges. ✋
+- **A feature instead of a bug:** add `agent` to KAN-6 ("Let customers change an item's quantity in the cart"). It has acceptance criteria, so the agent writes tests for each one and implements `Cart.updateQuantity`.
 - **To see the failure path:** KAN-5 ("Make checkout better") is too vague, so it ends with a 🤖 comment explaining why and the `needs-human` label, and no PR.

@@ -2,7 +2,8 @@
 # Resets everything for a demo run:
 #   - closes agent PRs and deletes agent/* branches
 #   - closes old GitHub demo issues
-#   - resets the Jira demo stories (KAN-4: the bug, KAN-5: too vague, shows the failure path):
+#   - resets the Jira demo stories (KAN-4: a bug, KAN-5: too vague, shows the failure path,
+#     KAN-6: a feature):
 #     back to To Do, pipeline labels and 🤖 comments removed
 # Then add the `agent` label to a story in Jira to start the demo.
 #
@@ -10,13 +11,13 @@
 #   JIRA_EMAIL=...  JIRA_API_TOKEN=...  (JIRA_BASE_URL defaults to the demo site)
 #
 # Usage: demo/reset.sh [--dry-run] [--story KAN-4] [--github-issue]
-#   --story  reset only this story instead of both
+#   --story  reset only this story instead of all three
 #   --github-issue  also open a fresh GitHub issue, for the fallback trigger
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 dry_run=false
-stories="KAN-4 KAN-5"
+stories="KAN-4 KAN-5 KAN-6"
 github_issue=false
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,9 +36,13 @@ export JIRA_BASE_URL="${JIRA_BASE_URL:-https://matthewbankson.atlassian.net}"
 title=$(sed -n '1s/^Title: //p' demo/issue-1.md)
 
 # The demo needs the bug to still exist on main.
-if gh api "repos/{owner}/{repo}/contents/src/cart.ts" --jq .content | base64 -d | grep -q "appliedCodes"; then
+cart=$(gh api "repos/{owner}/{repo}/contents/src/cart.ts" --jq .content | base64 -d)
+if grep -q "appliedCodes" <<<"$cart"; then
   echo "main already contains a stacking fix (a demo PR was merged). Revert it before demoing." >&2
   exit 1
+fi
+if grep -q "updateQuantity" <<<"$cart"; then
+  echo "Note: main already has updateQuantity (the KAN-6 PR was merged), so KAN-6 has nothing left to do." >&2
 fi
 
 for pr in $(gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("agent/")) | .number'); do

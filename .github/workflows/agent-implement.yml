@@ -150,7 +150,7 @@ jobs:
           git commit -m "$title" -m "$ref" -m "Agent-Run: implement"
           git push --force origin "$BRANCH"
           jq -r --arg ref "$ref" '
-            "\($ref)\n\n## Root cause\n\(.root_cause)\n\n## Test added\n\(.test_added)\n\n## Fix\n\(.fix)"
+            "\($ref)\n\n## What was wrong or missing\n\(.root_cause)\n\n## Tests added\n\(.test_added)\n\n## Change\n\(.fix)"
             + (if .notes != "" then "\n\n## Notes\n\(.notes)" else "" end)
             + "\n\n---\n🤖 Opened by issue-autopilot. A human reviews and merges."
           ' "$OUT/result.json" > "$RUNNER_TEMP/body.md"

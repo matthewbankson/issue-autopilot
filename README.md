@@ -2,11 +2,11 @@
 
 Label a Jira story. Get a tested pull request. A person still merges.
 
-issue-autopilot automates the loop I spend a lot of my week on: picking up a bug, writing the fix and a test, getting it reviewed, and applying review feedback. It runs entirely in GitHub Actions, with Claude Code doing the work and my code deciding what it sees, which tools it gets, what's allowed out, and who can act on the result.
+issue-autopilot automates the loop I spend a lot of my week on: picking up a well-defined story (a bug or a small feature), writing the change and its tests, getting it reviewed, and applying review feedback. It runs entirely in GitHub Actions, with Claude Code doing the work and my code deciding what it sees, which tools it gets, what's allowed out, and who can act on the result.
 
 | Stage | Trigger | What happens | Runs |
 |---|---|---|---|
-| ① Implement | Add the `agent` label to a Jira story (or a GitHub issue) | Claude writes a failing test that reproduces the bug and fixes it; a PR opens, and the story moves to In Review with the PR linked | Automatically |
+| ① Implement | Add the `agent` label to a Jira story (or a GitHub issue) | Claude writes failing tests (reproducing the bug, or covering the feature's acceptance criteria), then makes them pass; a PR opens, and the story moves to In Review with the PR linked | Automatically |
 | ② Review | PR opened or marked ready for review | A separate, read-only Claude reviews the change against the whole codebase and posts a review | Automatically |
 | ③ Address | Comment `/agent address` on the PR | Claude applies the unresolved review feedback, pushes one commit, replies on each thread, and resolves the fixed ones | When you ask |
 | ✋ Merge | You | The bots can comment or request changes, but never approve or merge | Always a person |
@@ -97,7 +97,7 @@ Two identities matter for more than looks: PRs opened with the App token trigger
 
 - **Claude Code for the work, my code for control.** I used [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) on my Claude subscription instead of writing my own agent loop on the API. It costs nothing to run and it's a proven agent, so my effort went into the parts where the risk is: prompts, tool allowlists, schemas, the job split, and triggers. With an API budget, I'd write a narrow agent on the Anthropic SDK with a handful of custom tools for tighter control.
 - **A pinned model.** All three stages run `--model claude-sonnet-5-5` rather than whatever the account defaults to, so runs are reproducible. With evals, I'd test Opus for the implementer and addresser, the stages that write code.
-- **Test first.** The implementer must reproduce the bug with a failing test before fixing it, so the test proves it fixed the reported behavior rather than something nearby.
+- **Test first.** The implementer must write tests that fail before it changes any code: reproducing a bug, or covering each acceptance criterion of a feature. The tests prove it did what the story asked rather than something nearby.
 - **③ is manual on purpose.** Deciding which review feedback is right is a judgment call, and an automatic reviewer↔fixer loop can ping-pong or rubber-stamp itself. Cheap, safe steps run on their own; the step that changes code based on opinion waits for a person. The command works the same for comments from the AI reviewer, from me, or from a coworker.
 - **An independent reviewer.** It starts with a fresh context, never sees the implementer's reasoning, reads beyond the diff (callers, related code, tests), and only requests changes when a comment is marked blocking.
 
@@ -132,4 +132,4 @@ The scripts have their own tests (`npm test`), alongside the demo app's.
 4. For Jira: add variable `JIRA_BASE_URL` and secrets `JIRA_EMAIL` and `JIRA_API_TOKEN`, make sure the project has an "In Review" status, and create the Automation rule above with a fine-grained GitHub token (this repo, Actions read & write) in a hidden `Authorization: Bearer …` header.
 5. Create the `agent` and `needs-human` labels on GitHub if you want the fallback trigger.
 
-`demo/reset.sh` closes agent PRs, deletes `agent/*` branches, and resets the Jira demo stories, KAN-4 and KAN-5 (back to To Do, labels and 🤖 comments removed). It reads Jira credentials from the environment or a git-ignored `.env`.
+`demo/reset.sh` closes agent PRs, deletes `agent/*` branches, and resets the Jira demo stories, KAN-4, KAN-5, and KAN-6 (back to To Do, labels and 🤖 comments removed). It reads Jira credentials from the environment or a git-ignored `.env`.
