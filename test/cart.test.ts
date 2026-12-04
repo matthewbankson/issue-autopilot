@@ -37,6 +37,15 @@ describe("Cart", () => {
     expect(cart.total()).toBeCloseTo(90);
   });
 
+  it("counts a discount code only once when applied repeatedly", () => {
+    const cart = new Cart();
+    cart.addItem({ sku: "A", name: "Mug", price: 100, quantity: 1 });
+    cart.applyDiscount("SAVE10");
+    cart.applyDiscount("SAVE10");
+    cart.applyDiscount(" save10 ");
+    expect(cart.total()).toBeCloseTo(90);
+  });
+
   it("rejects an invalid discount code", () => {
     const cart = new Cart();
     expect(() => cart.applyDiscount("BOGUS")).toThrow("invalid discount code");
