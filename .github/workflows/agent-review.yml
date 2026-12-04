@@ -65,6 +65,7 @@ jobs:
           allowed_bots: issue-autopilot-bankson[bot]
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: |
+            --model claude-sonnet-5-5
             --max-turns 20
             --permission-mode default
             --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"

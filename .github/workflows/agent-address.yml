@@ -124,6 +124,7 @@ jobs:
           restrict_untrusted_prs: "false"
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: |
+            --model claude-sonnet-5-5
             --max-turns 30
             --permission-mode default
             --allowedTools "Read,Grep,Glob,Edit,Write,Bash(npx vitest:*),Bash(npx tsc:*)"

@@ -61,6 +61,7 @@ With volume, I'd bring policy back as review flags (listed in the PR body) rathe
 - **`--json-schema`** → `structured_output` step output. Pass it to scripts via `env:`.
 - **Bots are ignored by default** → the reviewer sets `allowed_bots: issue-autopilot-bankson[bot]`.
 - **`restrict_untrusted_prs`** blocks running checkout code when the PR author isn't confirmed as a writer (our App's PRs count). Fine for ②; ③ sets it to `"false"` and relies on its own gate.
+- **No `model` input in v1**: pass `--model` in `claude_args`. Unpinned runs used the account default (`claude-sonnet-5-5` on my subscription), so all three stages now pin it.
 - Other gotchas: `runner.temp` isn't allowed in job-level `env`; `setup-node@v7` caches automatically (`package-manager-cache: false` when the lockfile is outside the workspace); `create-github-app-token@v3` wants `client-id`.
 
 ## Setup (done)
