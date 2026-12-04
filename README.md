@@ -6,7 +6,7 @@ issue-autopilot automates the loop I spend a lot of my week on: picking up a wel
 
 | Stage | Trigger | What happens | Runs |
 |---|---|---|---|
-| ① Implement | Add the `agent` label to a Jira story (or a GitHub issue) | Claude writes failing tests (reproducing the bug, or covering the feature's acceptance criteria), then makes them pass; a PR opens, and the story moves to In Review with the PR linked | Automatically |
+| ① Implement | Add the `agent` label to a Jira story | Claude writes failing tests (reproducing the bug, or covering the feature's acceptance criteria), then makes them pass; a PR opens, and the story moves to In Review with the PR linked | Automatically |
 | ② Review | PR opened or marked ready for review | A separate, read-only Claude reviews the change against the whole codebase and posts a review | Automatically |
 | ③ Address | Comment `/agent address` on the PR | Claude applies the unresolved review feedback, pushes one commit, replies on each thread, and resolves the fixed ones | When you ask |
 | ✋ Merge | You | The bots can comment or request changes, but never approve or merge | Always a person |
@@ -18,7 +18,6 @@ On the demo bug, the whole chain takes about two minutes of machine time: Jira l
 ```mermaid
 flowchart LR
   J[Jira story labeled agent] -->|Automation rule:<br/>workflow_dispatch| A1
-  I[GitHub issue labeled agent<br/>fallback] --> A1
   subgraph implement [① agent-implement.yml]
     A1[agent<br/>read-only: Claude, then typecheck + tests] -->|patch.diff| P1[publish<br/>App token, runs no repo code]
   end
@@ -53,7 +52,6 @@ Action:    Send web request → POST /repos/{owner}/{repo}/actions/workflows/age
 - **Why the Automation action and not a Jira webhook:** GitHub's API needs an `Authorization` header and a specific body, and Jira's built-in webhooks can only send Jira's fixed payload. Using them would mean running a relay service in between.
 - **Reporting back** happens in [`scripts/jira.ts`](scripts/jira.ts), which only the `publish` and failure jobs run: a comment with the PR link, the story moved to In Review, and the `agent` label removed. On failure it comments where the run stopped and swaps `agent` for `needs-human`; re-adding `agent` retries.
 - **The story key is validated** (`^[A-Z][A-Z0-9]+-\d+$`) before it's used in a branch name or URL. The summary and description are untrusted text and are only ever passed through environment variables and the prompt.
-- **GitHub issues still work** as a fallback trigger through the same workflow, which helps if Jira Automation is slow or unavailable.
 
 ### The rule that shapes everything
 
@@ -76,7 +74,7 @@ A fully hijacked agent can, at worst, produce a bad `patch.diff`. That patch has
 - **Untrusted text is marked as data** in every prompt ([`prompts/`](prompts/)). This is a mitigation, not the defense; the job split is.
 - **Who can trigger**: in Jira, anyone who can edit a KAN story; on GitHub, labeling needs triage access; `/agent address` checks the commenter is an owner, member, or collaborator, refuses fork PRs, and caps runs at 3 per PR.
 - **The App can't edit workflows**: it has no Workflows permission, so even a successful push can't grant the bot more power.
-- **Failure is loud, not messy**: any failed stage comments where it stopped (and labels the story or issue `needs-human`), and never opens a broken PR or pushes untested changes.
+- **Failure is loud, not messy**: any failed stage comments where it stopped (and labels the story `needs-human`), and never opens a broken PR or pushes untested changes.
 
 ### Identities
 
@@ -119,7 +117,7 @@ scripts/threads.ts          fetches unresolved review threads
 scripts/reply-threads.ts    replies on and resolves threads
 scripts/jira.ts             Jira write-back (comment, label, transition) and demo reset
 .github/workflows/          ci, agent-implement, agent-review, agent-address
-demo/                       the demo bug report and a reset script
+demo/                       a reset script for the Jira demo stories
 ```
 
 The scripts have their own tests (`npm test`), alongside the demo app's.
@@ -130,6 +128,5 @@ The scripts have their own tests (`npm test`), alongside the demo app's.
 2. Add repo variables `APP_ID` and `APP_CLIENT_ID`, and secrets `APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`; an Anthropic API key also works with the action's `anthropic_api_key` input).
 3. Update the bot name and email in the workflows to match your App.
 4. For Jira: add variable `JIRA_BASE_URL` and secrets `JIRA_EMAIL` and `JIRA_API_TOKEN`, make sure the project has an "In Review" status, and create the Automation rule above with a fine-grained GitHub token (this repo, Actions read & write) in a hidden `Authorization: Bearer …` header.
-5. Create the `agent` and `needs-human` labels on GitHub if you want the fallback trigger.
 
 `demo/reset.sh` closes agent PRs, deletes `agent/*` branches, and resets the Jira demo stories, KAN-4, KAN-5, and KAN-6 (back to To Do, labels and 🤖 comments removed). It reads Jira credentials from the environment or a git-ignored `.env`.

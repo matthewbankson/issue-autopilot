@@ -12,7 +12,6 @@ The README is the reference for how it works. This file records what was decided
 
 ```
 ① Jira story labeled `agent`   → Implementer → PR "KAN-n: …", story → In Review   (automatic)
-   (GitHub issue labeled `agent` → same, as a fallback)
 ② PR opened or ready          → Reviewer   → review + inline notes               (automatic)
 ③ `/agent address` PR comment  → Addresser  → push + thread replies               (I trigger it)
 ✋ Merge                        → me, always
@@ -29,7 +28,7 @@ and who can act on the result (privilege-split jobs). The agent never holds a to
 | Repo | One public repo: demo app + workflows + scripts | One place to browse; free Actions minutes |
 | Language | TypeScript everywhere, Node 24 runs `.ts` directly | One toolchain, no build step |
 | Agent | `anthropics/claude-code-action@v1` on my Claude subscription | $0; proven agent; my effort goes into controlling it |
-| Ticket system | Jira (KAN), GitHub issues as fallback | Jira is my real workflow |
+| Ticket system | Jira (KAN) only | Jira is my real workflow; a GitHub-issue trigger was dropped to keep one path |
 | Jira → GitHub | Automation rule → *Send web request* → `workflow_dispatch` | Built-in Jira webhooks can't send GitHub's auth header/body without a relay; token is Actions-only |
 | Writes that must trigger workflows | GitHub App `issue-autopilot-bankson` | `GITHUB_TOKEN` events don't trigger workflows; App = scoped, 1-h tokens, own identity, no Workflows permission |
 | Reviews | Built-in `GITHUB_TOKEN` (`github-actions[bot]`) | Different identity from the PR author → can REQUEST_CHANGES |
@@ -46,7 +45,7 @@ and who can act on the result (privilege-split jobs). The agent never holds a to
 | `publish` | App token (minted here), Jira token | **No**, only trusted scripts from `main` | Apply → commit as the bot → push → PR / thread replies → Jira write-back |
 
 ③ adds a `gate` job first: 👀 reaction, PR open and not from a fork, run cap (3), unresolved threads fetched.
-On failure, `report-failure` comments where it stopped (Jira story or GitHub issue/PR) and sets `needs-human`.
+On failure, `report-failure` comments where it stopped (the Jira story, or the PR for ③) and sets `needs-human`.
 
 ### Why there's no patch guard (removed 2026-12-03)
 An earlier version had a separate `verify` job running `guard.ts` (≤ 300 lines, only `src/`/`test/`, no deletions, no changed test lines).
