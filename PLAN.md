@@ -20,7 +20,7 @@ The README is the reference for how it works. This file records what was decided
 ```
 
 **Core idea:** Claude Code does the work *inside a box*. My TypeScript controls everything *around the box*:
-what goes in (prompts), which tools it gets, what's allowed out (guarded patch, Zod-validated JSON),
+what goes in (prompts), which tools it gets, what's allowed out (a tested patch, Zod-validated JSON),
 and who can act on the result (privilege-split jobs). The agent never holds a token that can write to the repo.
 
 ## Decisions
@@ -39,22 +39,21 @@ and who can act on the result (privilege-split jobs). The agent never holds a to
 | Addressing | Manual `/agent address`, not an auto loop | No AI↔AI ping-pong; a person decides which feedback is right |
 | Demo app | Cart module with a planted "discount codes stack" bug | Testable, readable in 5 seconds |
 
-## The three-job pattern (① and ③)
+## The two-job pattern (① and ③)
 
 | Job | Has | Runs repo code? | Does |
 |---|---|---|---|
-| `agent` | `contents: read`, Claude token | Yes (vitest, tsc) | Claude Code edits the working tree → `git diff <base>` → `patch.diff` + `result.json` artifact |
-| `verify` | `contents: read`, **no secrets** | Yes | `guard.ts` from `main` → apply → `npm ci --ignore-scripts` → typecheck → tests |
+| `agent` | `contents: read`, Claude token | Yes (vitest, tsc) | Claude Code edits the working tree → `git diff <base>` → `patch.diff` + `result.json` artifact → the workflow runs typecheck + tests itself |
 | `publish` | App token (minted here), Jira token | **No**, only trusted scripts from `main` | Apply → commit as the bot → push → PR / thread replies → Jira write-back |
 
 ③ adds a `gate` job first: 👀 reaction, PR open and not from a fork, run cap (3), unresolved threads fetched.
 On failure, `report-failure` comments where it stopped (Jira story or GitHub issue/PR) and sets `needs-human`.
 
-### `guard.ts` rules
-- Non-empty, ≤ 300 changed lines.
-- Only `src/**` and `test/**`; renames out of them, `..` paths, deletions, and binaries rejected.
-- Existing test files: additions only. No added `.skip` / `.only` / `.todo` / `xit` / `fit`.
-- Always run from a `main` checkout, never from the code under review.
+### Why there's no patch guard (removed 2026-12-03)
+An earlier version had a separate `verify` job running `guard.ts` (≤ 300 lines, only `src/`/`test/`, no deletions, no changed test lines).
+Removed: the agent is meant for well-defined stories, where those rules block legitimate work, and the real protections don't depend on it:
+the write token only exists in `publish`, the App has no Workflows permission, pipeline scripts run from `main`, tests run before publishing and again in CI, and a person merges.
+With volume, I'd bring policy back as review flags (listed in the PR body) rather than hard blocks.
 
 ## What we learned about `claude-code-action@v1` (verified 2026-12-01/02)
 - Auth with `claude_code_oauth_token` (from `claude setup-token`); pass our own `github_token` to skip its OIDC app path. A read-only token works.
@@ -87,7 +86,7 @@ Not tested live: `REQUEST_CHANGES` from `GITHUB_TOKEN`, a non-collaborator `/age
 
 0. Before: `demo/reset.sh` → KAN-4 back in To Do, no labels, no 🤖 comments. In dry runs, stop before merging (a merged fix removes the bug from main).
 1. Show KAN-4 in Jira ("Discount codes can be stacked by applying the same code twice"). Add label `agent`.
-2. While it runs (~70 s), show the architecture: the trust grid and the three-job split.
+2. While it runs (~70 s), show the architecture: the trust grid and the agent/publish split.
 3. Back in Jira: KAN-4 has moved to In Review with a 🤖 comment linking the PR. Open the PR from `issue-autopilot-bankson[bot]`: the failing-then-passing test, the fix, the Jira link. CI green.
 4. Review from `github-actions[bot]` appears (~45 s). It has reliably flagged the duplicated `trim().toUpperCase()`.
 5. Optionally add my own review comment to show it handles human feedback too. Comment `/agent address`; point out the 👀 reaction.

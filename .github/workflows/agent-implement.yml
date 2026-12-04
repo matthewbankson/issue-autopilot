@@ -2,10 +2,9 @@ name: Agent · implement
 
 # Label a Jira story (or a GitHub issue) `agent` → Claude Code writes a failing test and a fix → a PR opens.
 # Jira Automation starts this with workflow_dispatch; a GitHub issue label is the fallback trigger.
-# Three jobs so that the job running untrusted code never holds a token that can write:
-#   agent   (read-only, runs Claude + tests)  → patch artifact
-#   verify  (read-only, no secrets)           → guard + apply + typecheck + tests
-#   publish (App token, runs no repo code)    → commit, push, open PR, update the ticket
+# Two jobs so that the job running untrusted code never holds a token that can write:
+#   agent   (read-only, runs Claude, then typecheck + tests)  → patch artifact
+#   publish (App token, runs no repo code)                    → commit, push, open PR, update the ticket
 on:
   workflow_dispatch:
     inputs:
@@ -101,35 +100,12 @@ jobs:
             echo "::error::Agent could not fix the ticket: $(jq -r .notes "$OUT/result.json")"; exit 1
           fi
           if [ ! -s "$OUT/patch.diff" ]; then echo "::error::Agent reported a fix but changed nothing"; exit 1; fi
-
-  verify:
-    needs: agent
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      # The base commit is main, so scripts/guard.ts here is the trusted version; it runs before the patch is applied.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.agent.outputs.base_sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: agent-output
-          path: ${{ runner.temp }}/out
-      - name: Guard
-        run: node scripts/guard.ts "$RUNNER_TEMP/out/patch.diff"
-      - run: git apply --index "$RUNNER_TEMP/out/patch.diff"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
+      # The workflow runs these itself rather than trusting the agent's report. CI runs them again on the PR from a clean checkout.
       - run: npm run typecheck
       - run: npm test
 
   publish:
-    needs: [agent, verify]
+    needs: agent
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -192,7 +168,7 @@ jobs:
         run: node scripts/jira.ts opened "$TICKET_KEY" "$PR_URL"
 
   report-failure:
-    needs: [agent, verify, publish]
+    needs: [agent, publish]
     if: failure()
     runs-on: ubuntu-latest
     permissions:
@@ -219,12 +195,12 @@ jobs:
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AGENT: ${{ needs.agent.result }}
-          VERIFY: ${{ needs.verify.result }}
         run: |
-          if [ "$AGENT" = failure ]; then stage="the agent couldn't produce a fix"
-          elif [ "$VERIFY" = failure ]; then stage="the patch failed the guard, typecheck, or tests"
-          else stage="publishing the pull request failed"; fi
+          status=$(jq -r '.status // empty' "$RUNNER_TEMP/out/result.json" 2>/dev/null || true)
           notes=$(jq -r '.notes // empty' "$RUNNER_TEMP/out/result.json" 2>/dev/null || true)
+          if [ "$AGENT" != failure ]; then stage="publishing the pull request failed"
+          elif [ "$status" = fixed ] && [ -s "$RUNNER_TEMP/out/patch.diff" ]; then stage="the agent's changes failed typecheck or tests"
+          else stage="the agent couldn't produce a fix"; fi
 
           if [ "$TICKET_SOURCE" = jira ]; then
             message="$stage"

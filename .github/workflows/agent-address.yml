@@ -2,7 +2,7 @@ name: Agent · address
 
 # Comment `/agent address` on a PR → Claude Code applies the unresolved review feedback →
 # one commit on the PR branch, a reply on each thread, fixed threads resolved.
-# Same split as the implementer: the job that runs PR code never holds a write token.
+# Same split as the implementer: the job that runs PR code (Claude, typecheck, tests) never holds a write token.
 on:
   issue_comment:
     types: [created]
@@ -151,43 +151,14 @@ jobs:
       - name: Check the agent's result
         run: |
           if [ ! -s "$RUNNER_TEMP/out/result.json" ]; then echo "::error::Agent returned no structured result"; exit 1; fi
-
-  verify:
-    needs: [gate, agent]
-    if: needs.agent.outputs.has_patch == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.gate.outputs.head_sha }}
-          persist-credentials: false
-      # The guard runs from main, so a PR can't weaken the checks on its own patches.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: .trusted
-          persist-credentials: false
-      - run: mv .trusted "$RUNNER_TEMP/trusted"
-      - uses: actions/download-artifact@v8
-        with:
-          name: agent-output
-          path: ${{ runner.temp }}/out
-      - name: Guard
-        run: node "$RUNNER_TEMP/trusted/scripts/guard.ts" "$RUNNER_TEMP/out/patch.diff"
-      - run: git apply --index "$RUNNER_TEMP/out/patch.diff"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: npm run typecheck
-      - run: npm test
+      # The workflow runs these itself rather than trusting the agent's report. CI runs them again after the push.
+      - if: steps.collect.outputs.has_patch == 'true'
+        run: npm run typecheck
+      - if: steps.collect.outputs.has_patch == 'true'
+        run: npm test
 
   publish:
-    needs: [gate, agent, verify]
-    if: always() && needs.agent.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+    needs: [gate, agent]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -250,7 +221,7 @@ jobs:
         run: node scripts/reply-threads.ts
 
   report-failure:
-    needs: [gate, agent, verify, publish]
+    needs: [gate, agent, publish]
     if: failure()
     runs-on: ubuntu-latest
     permissions:
@@ -263,9 +234,7 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AGENT: ${{ needs.agent.result }}
-          VERIFY: ${{ needs.verify.result }}
         run: |
-          if [ "$AGENT" = failure ]; then stage="the agent didn't produce a usable result. Nothing was pushed"
-          elif [ "$VERIFY" = failure ]; then stage="the changes failed the guard, typecheck, or tests. Nothing was pushed"
+          if [ "$AGENT" = failure ]; then stage="the agent didn't produce a usable result, or its changes failed typecheck or tests. Nothing was pushed"
           else stage="pushing or replying failed. Check the run before retrying"; fi
           gh pr comment "$PR_NUMBER" --body "🤖 /agent address stopped: $stage. Details: $RUN_URL"

@@ -20,8 +20,7 @@ flowchart LR
   J[Jira story labeled agent] -->|Automation rule:<br/>workflow_dispatch| A1
   I[GitHub issue labeled agent<br/>fallback] --> A1
   subgraph implement [① agent-implement.yml]
-    A1[agent<br/>read-only, runs Claude + tests] -->|patch.diff| V1[verify<br/>no secrets: guard + tests]
-    V1 -->|patch.diff| P1[publish<br/>App token, runs no repo code]
+    A1[agent<br/>read-only: Claude, then typecheck + tests] -->|patch.diff| P1[publish<br/>App token, runs no repo code]
   end
   P1 --> PR[Pull request]
   P1 -->|comment, In Review| J
@@ -33,7 +32,7 @@ flowchart LR
   PV --> C{You}
   C -->|/agent address| A3
   subgraph address [③ agent-address.yml]
-    G[gate] --> A3[agent] -->|patch.diff| V3[verify] -->|patch.diff| P3[publish + replies]
+    G[gate] --> A3[agent] -->|patch.diff| P3[publish + replies]
   end
   P3 --> PR
   C -->|merge| M[main]
@@ -62,15 +61,15 @@ The agent reads text other people wrote (Jira stories, diffs, review comments) a
 
 | Job | Runs code / reads untrusted input | Can push |
 |---|---|---|
-| `agent` | Yes | No: read-only `GITHUB_TOKEN`, checkout credentials not persisted |
-| `verify` | Yes | No: no secrets at all |
+| `agent` | Yes: Claude, then the workflow's own typecheck and tests | No: read-only `GITHUB_TOKEN`, checkout credentials not persisted |
 | `publish` | No: only `git apply`, `commit`, `push`, and trusted scripts from `main` | Yes: a GitHub App token minted in this job, scoped to this repo, expiring in an hour |
 
-A fully hijacked agent can, at worst, produce a bad `patch.diff`. That patch still has to pass the guard and the full test suite in a job with no secrets, and a person reviews the PR before anything reaches `main`.
+A fully hijacked agent can, at worst, produce a bad `patch.diff`. That patch has to pass typecheck and the test suite before anything is pushed, CI runs them again from a clean checkout, the reviewer reads it, and a person reviews the PR before anything reaches `main`.
 
 ### What else limits the blast radius
 
-- **Patch guard** ([`scripts/guard.ts`](scripts/guard.ts)): only `src/` and `test/` may change; existing test lines may not be modified or removed (so "make the tests pass" can't mean "weaken the test"); no `.skip` / `.only`; no deletions, binaries, or patches over 300 lines. It always runs from `main`, so a PR can't weaken the checks on its own patches.
+- **Tests are run, not reported**: after Claude finishes, the workflow itself runs typecheck and tests, and a failure stops the run before anything is pushed. Claude saying "tests pass" counts for nothing.
+- **No hardcoded patch rules**: limits on size, deleted files, or changed tests would block legitimate stories. The prompt asks Claude to stay in `src/` and `test/` and leave existing tests alone, and anything unusual is visible in the diff to the reviewer and to the person who merges.
 - **Narrow tools**: Claude Code gets Read, Grep, Glob, Edit, Write, and `npx vitest` / `npx tsc`, nothing else. Git commit and push are explicitly denied (the action does both by default).
 - **Trusted scripts**: in ② and ③ the PR's code is checked out to be read or tested, while every script that holds a token comes from `main`, outside the workspace.
 - **Structured output, validated**: the reviewer and addresser return JSON matching a schema defined once in Zod ([`review-schema.ts`](scripts/review-schema.ts), [`address-schema.ts`](scripts/address-schema.ts)). The same definition generates the JSON Schema Claude must follow and validates the result. Invalid output posts nothing. The review schema has no "approve" option.
@@ -96,7 +95,7 @@ Two identities matter for more than looks: PRs opened with the App token trigger
 
 ## Design decisions
 
-- **Claude Code for the work, my code for control.** I used [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) on my Claude subscription instead of writing my own agent loop on the API. It costs nothing to run and it's a proven agent, so my effort went into the parts where the risk is: prompts, tool allowlists, schemas, the guard, the job split, and triggers. With an API budget, I'd write a narrow agent on the Anthropic SDK with a handful of custom tools for tighter control.
+- **Claude Code for the work, my code for control.** I used [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) on my Claude subscription instead of writing my own agent loop on the API. It costs nothing to run and it's a proven agent, so my effort went into the parts where the risk is: prompts, tool allowlists, schemas, the job split, and triggers. With an API budget, I'd write a narrow agent on the Anthropic SDK with a handful of custom tools for tighter control.
 - **Test first.** The implementer must reproduce the bug with a failing test before fixing it, so the test proves it fixed the reported behavior rather than something nearby.
 - **③ is manual on purpose.** Deciding which review feedback is right is a judgment call, and an automatic reviewer↔fixer loop can ping-pong or rubber-stamp itself. Cheap, safe steps run on their own; the step that changes code based on opinion waits for a person. The command works the same for comments from the AI reviewer, from me, or from a coworker.
 - **An independent reviewer.** It starts with a fresh context, never sees the implementer's reasoning, reads beyond the diff (callers, related code, tests), and only requests changes when a comment is marked blocking.
@@ -112,7 +111,6 @@ Two identities matter for more than looks: PRs opened with the App token trigger
 ```
 src/, test/                 demo app: a cart with a planted bug (discount codes stack)
 prompts/                    role prompts for the implementer, reviewer, and addresser
-scripts/guard.ts            patch policy
 scripts/render-prompt.ts    fills prompt templates safely from env
 scripts/*-schema.ts         Zod schemas → JSON Schema for Claude, validation for us
 scripts/post-review.ts      validates and posts reviews (inline only where GitHub allows)
