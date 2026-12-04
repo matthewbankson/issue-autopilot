@@ -28,7 +28,7 @@ export class Cart {
   }
 
   updateQuantity(sku: string, quantity: number): void {
-    if (!Number.isInteger(quantity) || quantity < 0) {
+    if (!Number.isSafeInteger(quantity) || quantity < 0) {
       throw new Error("quantity must be a non-negative integer");
     }
     const existing = this.items.find((i) => i.sku === sku);
