@@ -50,7 +50,7 @@ Action:    Send web request → POST /repos/{owner}/{repo}/actions/workflows/age
 ```
 
 - **The token Jira holds can only start workflows.** It's a fine-grained token scoped to this repo with Actions read & write and nothing else. It can't read secrets, push code, or touch other repos. (`repository_dispatch` would have needed contents write.)
-- **Why the Automation action and not a Jira webhook:** GitHub's API needs an `Authorization` header and a specific body, and Jira's built-in webhooks can only send Jira's fixed payload. Using them would mean running a relay service in between (see *What I'd add next*).
+- **Why the Automation action and not a Jira webhook:** GitHub's API needs an `Authorization` header and a specific body, and Jira's built-in webhooks can only send Jira's fixed payload. Using them would mean running a relay service in between.
 - **Reporting back** happens in [`scripts/jira.ts`](scripts/jira.ts), which only the `publish` and failure jobs run: a comment with the PR link, the story moved to In Review, and the `agent` label removed. On failure it comments where the run stopped and swaps `agent` for `needs-human`; re-adding `agent` retries.
 - **The story key is validated** (`^[A-Z][A-Z0-9]+-\d+$`) before it's used in a branch name or URL. The summary and description are untrusted text and are only ever passed through environment variables and the prompt.
 - **GitHub issues still work** as a fallback trigger through the same workflow, which helps if Jira Automation is slow or unavailable.
@@ -89,7 +89,7 @@ A fully hijacked agent can, at worst, produce a bad `patch.diff`. That patch has
 | `github-actions[bot]` | Posts reviews and failure comments | Built-in `GITHUB_TOKEN`, scoped per job |
 | Jira write-back (`jira.ts`) | Comments on, relabels, and transitions the story | Jira API token, only in `publish` and failure jobs |
 
-Jira comments currently appear under my name because the write-back uses my API token; see *What I'd add next*.
+Jira comments currently appear under my name because the write-back uses my API token.
 
 Two identities matter for more than looks: PRs opened with the App token trigger CI and the reviewer (events from `GITHUB_TOKEN` don't trigger workflows), and the reviewer being a different account from the PR author is what lets it request changes.
 
@@ -133,12 +133,3 @@ The scripts have their own tests (`npm test`), alongside the demo app's.
 5. Create the `agent` and `needs-human` labels on GitHub if you want the fallback trigger.
 
 `demo/reset.sh` closes agent PRs, deletes `agent/*` branches, and resets the Jira demo stories, KAN-4 and KAN-5 (back to To Do, labels and 🤖 comments removed). It reads Jira credentials from the environment or a git-ignored `.env`.
-
-## What I'd add next
-
-- **Evals**: a set of seeded bugs to measure fix rate, false-positive review comments, and cost when I change a prompt.
-- **Cost and latency tracking** per run, from the action's execution log.
-- **A Jira service account** for the write-back, so bot comments aren't posted under my name and its permissions are separate from mine.
-- **A webhook relay** (a small Cloudflare Worker or Lambda) between Jira and GitHub: it verifies Jira's webhook signature, keeps the GitHub credential out of Jira, and becomes one place to add other sources like Slack.
-- **A custom SDK agent** with purpose-built tools, if API budget allows.
-- **Idempotent reviews**: update one review per PR instead of adding one per push.
