@@ -1,4 +1,4 @@
-import { lookupDiscount } from "./discounts.ts";
+import { lookupDiscount, normalizeCode } from "./discounts.ts";
 
 export type CartItem = {
   sku: string;
@@ -33,7 +33,7 @@ export class Cart {
     if (percentOff === undefined) {
       throw new Error(`invalid discount code: ${code}`);
     }
-    const normalized = code.trim().toUpperCase();
+    const normalized = normalizeCode(code);
     if (this.appliedCodes.has(normalized)) {
       return;
     }
