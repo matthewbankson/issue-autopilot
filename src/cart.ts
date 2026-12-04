@@ -10,6 +10,7 @@ export type CartItem = {
 export class Cart {
   items: CartItem[] = [];
   discounts: number[] = [];
+  appliedCodes = new Set<string>();
 
   addItem(item: CartItem): void {
     if (item.quantity <= 0) {
@@ -32,6 +33,11 @@ export class Cart {
     if (percentOff === undefined) {
       throw new Error(`invalid discount code: ${code}`);
     }
+    const normalized = code.trim().toUpperCase();
+    if (this.appliedCodes.has(normalized)) {
+      return;
+    }
+    this.appliedCodes.add(normalized);
     this.discounts.push(percentOff);
   }
 
