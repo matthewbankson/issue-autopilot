@@ -27,6 +27,21 @@ export class Cart {
     this.items = this.items.filter((i) => i.sku !== sku);
   }
 
+  updateQuantity(sku: string, quantity: number): void {
+    if (!Number.isSafeInteger(quantity) || quantity < 0) {
+      throw new Error("quantity must be a non-negative integer");
+    }
+    const existing = this.items.find((i) => i.sku === sku);
+    if (!existing) {
+      throw new Error(`item not in cart: ${sku}`);
+    }
+    if (quantity === 0) {
+      this.removeItem(sku);
+    } else {
+      existing.quantity = quantity;
+    }
+  }
+
   applyDiscount(code: string): void {
     const percentOff = lookupDiscount(code);
     if (percentOff === undefined) {
