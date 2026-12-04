@@ -21,7 +21,7 @@ jobs:
     # Anyone can comment on a public repo; only people with write access can start a run.
     if: >-
       github.event.issue.pull_request &&
-      startsWith(github.event.comment.body, '/agent address') &&
+      startsWith(github.event.comment.body, '/agent thomas') &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     permissions:
