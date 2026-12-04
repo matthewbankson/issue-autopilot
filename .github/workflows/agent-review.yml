@@ -4,7 +4,8 @@ name: Agent · review
 # post-review.ts (from main, not from the PR) validates it and posts one review.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Once per PR, not on every push. Drafts wait until they're marked ready.
+    types: [opened, reopened, ready_for_review]
 
 concurrency:
   group: review-${{ github.event.pull_request.number }}

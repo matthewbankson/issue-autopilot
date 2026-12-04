@@ -7,7 +7,7 @@ issue-autopilot automates the loop I spend a lot of my week on: picking up a bug
 | Stage | Trigger | What happens | Runs |
 |---|---|---|---|
 | ① Implement | Add the `agent` label to a Jira story (or a GitHub issue) | Claude writes a failing test that reproduces the bug and fixes it; a PR opens, and the story moves to In Review with the PR linked | Automatically |
-| ② Review | PR opened or updated | A separate, read-only Claude reviews the change against the whole codebase and posts a review | Automatically |
+| ② Review | PR opened or marked ready for review | A separate, read-only Claude reviews the change against the whole codebase and posts a review | Automatically |
 | ③ Address | Comment `/agent address` on the PR | Claude applies the unresolved review feedback, pushes one commit, replies on each thread, and resolves the fixed ones | When you ask |
 | ✋ Merge | You | The bots can comment or request changes, but never approve or merge | Always a person |
 
@@ -131,7 +131,7 @@ The scripts have their own tests (`npm test`), alongside the demo app's.
 4. For Jira: add variable `JIRA_BASE_URL` and secrets `JIRA_EMAIL` and `JIRA_API_TOKEN`, make sure the project has an "In Review" status, and create the Automation rule above with a fine-grained GitHub token (this repo, Actions read & write) in a hidden `Authorization: Bearer …` header.
 5. Create the `agent` and `needs-human` labels on GitHub if you want the fallback trigger.
 
-`demo/reset.sh` closes agent PRs, deletes `agent/*` branches, and resets the Jira demo story (back to To Do, labels and 🤖 comments removed). It reads Jira credentials from the environment or a git-ignored `.env`.
+`demo/reset.sh` closes agent PRs, deletes `agent/*` branches, and resets the Jira demo stories, KAN-4 and KAN-5 (back to To Do, labels and 🤖 comments removed). It reads Jira credentials from the environment or a git-ignored `.env`.
 
 ## What I'd add next
 

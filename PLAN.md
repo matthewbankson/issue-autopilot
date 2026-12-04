@@ -1,20 +1,19 @@
 # issue-autopilot — plan and build log
 
-Interview take-home: automate part of my daily workflow with AI. A trigger starts it; it finishes without me.
-Budget: ~4 hours of building with Claude Code, interview in 3 days, **$0 spend**.
+Goal: automate the part of my workflow that goes from "a well-defined story" to "a reviewed PR I only have to merge".
+A trigger starts it; it finishes without me. Constraint: **$0 to run**, so it uses my Claude subscription rather than the API.
 
-**Status (2026-12-02):** all three stages built and verified end to end, with Jira (KAN) as the primary trigger.
+**Status:** all three stages built and verified end to end, with Jira (KAN) as the primary trigger.
 Failure paths tested. README and `demo/reset.sh` done.
-**Remaining:** two full dry runs of the demo script, then record the backup video.
 
-The README is the reference for how it works. This file records what was decided, what was learned, and how to demo.
+The README is the reference for how it works. This file records what was decided, what was learned, and how to try it.
 
 ## The pipeline
 
 ```
 ① Jira story labeled `agent`   → Implementer → PR "KAN-n: …", story → In Review   (automatic)
    (GitHub issue labeled `agent` → same, as a fallback)
-② PR opened / pushed           → Reviewer   → review + inline notes               (automatic)
+② PR opened or ready          → Reviewer   → review + inline notes               (automatic)
 ③ `/agent address` PR comment  → Addresser  → push + thread replies               (I trigger it)
 ✋ Merge                        → me, always
 ```
@@ -76,20 +75,18 @@ With volume, I'd bring policy back as review flags (listed in the PR body) rathe
 | Setup | Repo, App, secrets, labels, CI; smoke test confirmed App token scope and Claude with a read-only token |
 | ① Implementer | Issue #1 → PR #2 in ~75 s; agent found the case/whitespace variant on its own |
 | ② Reviewer | Flagged the duplicated `trim().toUpperCase()` as a suggestion; inline on the right line |
-| ③ Addresser | Extracted `normalizeCode()`, replied, resolved, re-triggered CI and review |
+| ③ Addresser | Extracted `normalizeCode()`, replied, resolved, re-triggered CI |
 | Jira | KAN-4 label → PR #4, story commented and moved to In Review, ~70 s |
 | Failure paths | `/agent address` on a closed PR refused (gate only); vague KAN-5 → `cannot_fix`, useful Jira comment, `needs-human`, no PR |
 
 Not tested live: `REQUEST_CHANGES` from `GITHUB_TOKEN`, a non-collaborator `/agent address`, a skipped thread.
 
-## Demo script (~5 min)
+## Trying it end to end (~5 min)
 
-0. Before: `demo/reset.sh` → KAN-4 back in To Do, no labels, no 🤖 comments. In dry runs, stop before merging (a merged fix removes the bug from main).
-1. Show KAN-4 in Jira ("Discount codes can be stacked by applying the same code twice"). Add label `agent`.
-2. While it runs (~70 s), show the architecture: the trust grid and the agent/publish split.
-3. Back in Jira: KAN-4 has moved to In Review with a 🤖 comment linking the PR. Open the PR from `issue-autopilot-bankson[bot]`: the failing-then-passing test, the fix, the Jira link. CI green.
-4. Review from `github-actions[bot]` appears (~45 s). It has reliably flagged the duplicated `trim().toUpperCase()`.
-5. Optionally add my own review comment to show it handles human feedback too. Comment `/agent address`; point out the 👀 reaction.
-6. (~80 s) Bot pushes, replies "Fixed in abc1234", resolves the thread(s), posts a summary; CI and a fresh review run. I merge. ✋
-- **If asked what happens when it can't do something:** show KAN-5.
-- **Backup:** pre-recorded 90 s video of a full successful run.
+0. `demo/reset.sh` → KAN-4 and KAN-5 back in To Do, no labels, no 🤖 comments. Don't merge the resulting PR if you want to run it again: a merged fix removes the bug from main.
+1. In Jira, add the `agent` label to KAN-4 ("Discount codes can be stacked by applying the same code twice").
+2. ~70 s later: KAN-4 is In Review with a 🤖 comment linking the PR from `issue-autopilot-bankson[bot]`, with a failing-then-passing test, the fix, and the Jira link. CI green.
+3. ~45 s later: a review from `github-actions[bot]`. It has reliably flagged the duplicated `trim().toUpperCase()`.
+4. Optionally add your own review comment; it handles human feedback the same way. Comment `/agent address` and the 👀 reaction appears.
+5. ~80 s later: the bot pushes, replies "Fixed in abc1234", resolves the thread(s), and posts a summary. CI runs again (the reviewer runs once per PR, not on every push). A person merges. ✋
+- **To see the failure path:** KAN-5 ("Make checkout better") is too vague, so it ends with a 🤖 comment explaining why and the `needs-human` label, and no PR.

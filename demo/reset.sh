@@ -2,24 +2,26 @@
 # Resets everything for a demo run:
 #   - closes agent PRs and deletes agent/* branches
 #   - closes old GitHub demo issues
-#   - resets the Jira demo story: back to To Do, pipeline labels and 🤖 comments removed
-# Then add the `agent` label to the story in Jira to start the demo.
+#   - resets the Jira demo stories (KAN-4: the bug, KAN-5: too vague, shows the failure path):
+#     back to To Do, pipeline labels and 🤖 comments removed
+# Then add the `agent` label to a story in Jira to start the demo.
 #
 # Jira credentials come from the environment or a git-ignored .env file:
 #   JIRA_EMAIL=...  JIRA_API_TOKEN=...  (JIRA_BASE_URL defaults to the demo site)
 #
 # Usage: demo/reset.sh [--dry-run] [--story KAN-4] [--github-issue]
+#   --story  reset only this story instead of both
 #   --github-issue  also open a fresh GitHub issue, for the fallback trigger
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 dry_run=false
-story=KAN-4
+stories="KAN-4 KAN-5"
 github_issue=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=true ;;
-    --story) story="$2"; shift ;;
+    --story) stories="$2"; shift ;;
     --github-issue) github_issue=true ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -51,11 +53,13 @@ for issue in $(gh issue list --state open --search "in:title \"$title\"" --json 
 done
 
 if [ -n "${JIRA_EMAIL:-}" ] && [ -n "${JIRA_API_TOKEN:-}" ]; then
-  run node scripts/jira.ts reset "$story"
-  echo "Ready: $JIRA_BASE_URL/browse/$story"
+  for story in $stories; do
+    run node scripts/jira.ts reset "$story"
+    echo "Ready: $JIRA_BASE_URL/browse/$story"
+  done
   echo "Add the 'agent' label to start the demo."
 else
-  echo "Skipped Jira: set JIRA_EMAIL and JIRA_API_TOKEN (or put them in .env) to reset $story." >&2
+  echo "Skipped Jira: set JIRA_EMAIL and JIRA_API_TOKEN (or put them in .env) to reset $stories." >&2
 fi
 
 if $github_issue; then
